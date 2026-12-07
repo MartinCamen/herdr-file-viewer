@@ -89,3 +89,6 @@ export function parseDiff(stdout) {
  * @param {string} tab
  */
 export const findViewerPane = (panes, tab) => panes.find((pane) => pane.mod === VIEWER && pane.tab === tab);
+
+/** @param {string} path */
+export const folderOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";

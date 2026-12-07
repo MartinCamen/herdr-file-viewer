@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -107,4 +107,12 @@ test("ignores viewer panes in other tabs", () => {
 
 test("no viewer pane in an empty tab", () => {
   assert.equal(findViewerPane([], "t1"), undefined);
+});
+
+test("folder of a file is its parent path", () => {
+  assert.equal(folderOf("/repo/app/Foo.php"), "/repo/app");
+});
+
+test("folder of a file at the root is the root", () => {
+  assert.equal(folderOf("/Foo.php"), "/");
 });
