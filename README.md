@@ -30,3 +30,4 @@ npm test
 
 `lib.js` holds the pure helpers (tested with `node --test`); `link.js` handles clicks;
 `main.js` is the pane.
+// test

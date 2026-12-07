@@ -16,15 +16,15 @@ export async function handleLink({ link, source }) {
   if (!canOpenHere(link, source) || !(await readViewable(link.path))) return "pass";
   const key = requestKey(source.tab);
   setShared(key, nextRequest(shared(key), link.path, link.line ?? null));
-  return showViewer(source) ? "handled" : "pass";
+  showViewer(source);
+  return "handled";
 }
 
 function showViewer(source) {
   const sourcePane = panes().find((pane) => pane.pane === source.pane);
   if (findViewerPane(panes(), source.tab)) {
     if (sourcePane?.zoomed) run("pane.zoom", { pane: source.pane });
-    return true;
+    return;
   }
   run("pane.split", { direction: "right", pane: source.pane, mod: VIEWER, props: { tab: source.tab } });
-  return Boolean(findViewerPane(panes(), source.tab));
 }
