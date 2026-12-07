@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -89,4 +89,22 @@ test("diff rows are numbered like the Changes panel", () => {
 
 test("tabs in diff lines expand to 4-column stops", () => {
   assert.equal(parseDiff("@@ -1 +1 @@\n+\tx")[1].text, "    x");
+});
+
+const PANES = [
+  { pane: "p1", tab: "t1", mod: null, terminal: "x" },
+  { pane: "p2", tab: "t2", mod: "file-viewer", terminal: null },
+  { pane: "p3", tab: "t1", mod: "file-viewer", terminal: null },
+];
+
+test("finds the viewer pane of the clicked tab", () => {
+  assert.equal(findViewerPane(PANES, "t1")?.pane, "p3");
+});
+
+test("ignores viewer panes in other tabs", () => {
+  assert.equal(findViewerPane(PANES.slice(0, 2), "t1"), undefined);
+});
+
+test("no viewer pane in an empty tab", () => {
+  assert.equal(findViewerPane([], "t1"), undefined);
 });

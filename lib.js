@@ -83,3 +83,9 @@ export function parseDiff(stdout) {
     return { kind: "", text: line };
   });
 }
+
+/**
+ * @param {{pane: string, tab: string, mod?: string | null}[]} panes
+ * @param {string} tab
+ */
+export const findViewerPane = (panes, tab) => panes.find((pane) => pane.mod === VIEWER && pane.tab === tab);
