@@ -1,11 +1,16 @@
 // file-viewer: the pane that shows the file last Cmd-clicked in its tab.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { props, shared, theme, settings, panes, run, exec, readTextFile } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane } from "./lib.js";
+import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
+import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder } from "herdr";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
+const GIT_READ_ONLY = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
+const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--"];
+const FILE_MODE = "file";
+const DIFF_MODE = "diff";
+const rowHeight = (size) => Math.ceil(size * 1.8);
 
 function syntaxColors(colors) {
   return { keyword: colors.ansi5, string: colors.ansi2, comment: colors.dim, function: colors.ansi4, type: colors.ansi3, number: colors.ansi1, constant: colors.ansi6 };
@@ -20,6 +25,15 @@ async function repositoryRoot(file) {
   }
 }
 
+async function diffRows(root, file) {
+  try {
+    const result = await exec("git", [...GIT_READ_ONLY, ...DIFF, file], { cwd: root });
+    return result.code === 0 ? parseDiff(result.stdout) : [];
+  } catch {
+    return [];
+  }
+}
+
 export default class FileViewer extends View {
   init() {
     this.seq = 0;
@@ -27,6 +41,9 @@ export default class FileViewer extends View {
     this.root = null;
     this.code = null;
     this.error = null;
+    this.rows = [];
+    this.mode = FILE_MODE;
+    this.watch = null;
   }
 
   request() {
@@ -48,7 +65,36 @@ export default class FileViewer extends View {
     if (text === null) this.error = MISSING;
     else if (text === undefined || text.includes("\0")) this.error = UNREADABLE;
     else this.code = this.editorFor(request, text);
+    this.rows = root && this.code ? await diffRows(root, request.file) : [];
+    if (request.seq !== this.seq) return;
+    if (!this.rows.length) this.mode = FILE_MODE;
     cx.notify();
+    if (this.code) this.follow(request, cx);
+  }
+
+  async follow(request, cx) {
+    this.watch?.cancel();
+    while (request.seq === this.seq) {
+      this.watch = watchFolder(folderOf(request.file));
+      const changed = await this.watch;
+      if (request.seq !== this.seq || !changed.length) return;
+      await this.refresh(request, cx);
+    }
+  }
+
+  async refresh(request, cx) {
+    const [text, rows] = await Promise.all([readTextFile(request.file).catch(() => null), this.root ? diffRows(this.root, request.file) : []]);
+    if (request.seq !== this.seq) return;
+    if (text !== null && !text.includes("\0") && text !== this.code?.value()) this.replaceKeepingCursor(text);
+    this.rows = rows;
+    if (!rows.length) this.mode = FILE_MODE;
+    cx.notify();
+  }
+
+  replaceKeepingCursor(text) {
+    const cursor = Math.min(this.code.selected_range().start, text.length);
+    this.code.set_value(text);
+    this.code.set_selected_range({ start: cursor, end: cursor });
   }
 
   editorFor(request, text) {
@@ -58,7 +104,7 @@ export default class FileViewer extends View {
     return code;
   }
 
-  close() {
+  closePane() {
     const pane = findViewerPane(panes(), props()?.tab ?? "");
     if (pane) run("pane.close", { pane: pane.pane });
   }
@@ -66,11 +112,43 @@ export default class FileViewer extends View {
   header(colors) {
     return h_flex().h(32).flex_none().px(14).gap(8).items_center().text_size(12.5).border_b(1).border_color(colors.border)
       .child(div().flex_1().min_w(0).truncate().text_color(colors.muted).child(this.file ? relativeTo(this.root, this.file) : "File viewer"))
+      .when(this.rows.length > 0, (element) => element.child(this.modeSwitch(colors)))
       .child(div().id("file-viewer-close").w(20).text_center().cursor_pointer().text_color(colors.dim).hover((style) => style.text_color(colors.foreground))
-        .on_click(() => this.close()).child("×"));
+        .on_click(() => this.closePane()).child("×"));
+  }
+
+  modeSwitch(colors) {
+    const option = (mode, label) => div().id(`file-viewer-${mode}`).px(8).py(2).rounded(5).cursor_pointer()
+      .when(this.mode === mode, (element) => element.bg(colors.selected).text_color(colors.foreground))
+      .when(this.mode !== mode, (element) => element.text_color(colors.dim).hover((style) => style.bg(colors.hover)))
+      .on_click((_event, cx) => { this.mode = mode; cx.notify(); })
+      .child(label);
+    return h_flex().gap(2).p(2).rounded(7).border_1().border_color(colors.border).text_size(11.5)
+      .child(option(FILE_MODE, "File"))
+      .child(option(DIFF_MODE, "Diff"));
+  }
+
+  diffRow({ kind, number, text }, colors, size) {
+    const height = rowHeight(size);
+    if (kind === "@") return div().w_full().px(12).h(height).flex_none().truncate().bg(colors.raised).text_color(colors.dim).child(text);
+    return h_flex().w_full().h(height).flex_none().gap(10)
+      .when(kind === "+", (element) => element.bg(colors.ansi2 + "18"))
+      .when(kind === "-", (element) => element.bg(colors.ansi1 + "18"))
+      .child(div().w(44).flex_none().text_right().text_color(colors.dim).child(number === undefined ? "" : String(number)))
+      .child(div().w(10).flex_none().text_color(kind === "+" ? colors.ansi2 : colors.ansi1).child(kind === "+" || kind === "-" ? kind : ""))
+      .child(div().flex_1().min_w(0).truncate().child(text));
+  }
+
+  diffBody(colors) {
+    const font = settings();
+    return div().flex_1().min_h(0).relative().font_family(font.font_family).text_size(font.font_size)
+      .child(v_virtual_list("file-viewer-diff", this.rows.length, rowHeight(font.font_size), (index) => String(index),
+        (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, colors, font.font_size))).size_full())
+      .child(Scrollbar.vertical("file-viewer-diff").viewport_from_layout().absolute().inset_0());
   }
 
   body(colors) {
+    if (this.code && this.mode === DIFF_MODE) return this.diffBody(colors);
     if (!this.code) return div().p(12).text_color(colors.dim).child(this.error ?? (this.request() ? "Loading file…" : "Cmd-click a file path to show it here"));
     const font = settings();
     return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
