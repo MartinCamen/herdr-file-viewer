@@ -1,0 +1,85 @@
+// file-viewer: pure helpers, kept free of the "herdr" module so node --test can load them.
+
+export const VIEWER = "file-viewer";
+
+const LANGUAGES = {
+  php: "php", js: "javascript", mjs: "javascript", cjs: "javascript", ts: "typescript", tsx: "tsx",
+  jsx: "jsx", json: "json", md: "markdown", go: "go", py: "python", rb: "ruby", rs: "rust",
+  sh: "bash", zsh: "bash", bash: "bash", yml: "yaml", yaml: "yaml", toml: "toml", css: "css",
+  scss: "scss", html: "html", sql: "sql", swift: "swift",
+};
+
+/** @typedef {{file: string, line: number | null, seq: number}} Request */
+/** @typedef {{kind: "@" | "+" | "-" | " " | "", number?: number, text: string}} DiffRow */
+
+/** @param {string} tab */
+export const requestKey = (tab) => `${VIEWER}:${tab}`;
+
+/**
+ * @param {Request | null} previous
+ * @param {string} file
+ * @param {number | null} line
+ * @returns {Request}
+ */
+export const nextRequest = (previous, file, line) => ({ file, line, seq: (previous?.seq ?? 0) + 1 });
+
+/** @param {string | null} text */
+export const isViewableText = (text) => text !== null && !text.includes("\0");
+
+/** @param {string} path */
+export function languageFor(path) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "";
+  const extension = name.slice(dot + 1).toLowerCase();
+  return LANGUAGES[extension] ?? extension;
+}
+
+/**
+ * @param {string} text
+ * @param {number | null} line 1-based
+ */
+export function offsetOfLine(text, line) {
+  let offset = 0;
+  for (let current = 1; current < (line ?? 1); current++) {
+    const newline = text.indexOf("\n", offset);
+    if (newline < 0) break;
+    offset = newline + 1;
+  }
+  return offset;
+}
+
+/**
+ * @param {string | null} root
+ * @param {string} path
+ */
+export function relativeTo(root, path) {
+  const prefix = root?.endsWith("/") ? root : `${root}/`;
+  return root && path.startsWith(prefix) ? path.slice(prefix.length) : path;
+}
+
+/** @param {string} text */
+const expandTabs = (text) => text.replace(/[^\t]*\t/g, (chunk) => {
+  const width = chunk.length - 1;
+  return chunk.slice(0, -1).padEnd(width - (width % 4) + 4);
+});
+
+/**
+ * @param {string} stdout `git diff` output for one file
+ * @returns {DiffRow[]}
+ */
+export function parseDiff(stdout) {
+  const lines = stdout.split("\n");
+  const first = lines.findIndex((line) => line.startsWith("@@"));
+  if (first < 0) return [];
+  let oldNumber = 0, newNumber = 0;
+  return lines.slice(first).filter((line, index, all) => line !== "" || index < all.length - 1).map((line) => {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (hunk) { oldNumber = +hunk[1]; newNumber = +hunk[2]; return { kind: "@", text: line }; }
+    const kind = line[0], text = expandTabs(line.slice(1)) || " ";
+    if (kind === "-") return { kind, number: oldNumber++, text };
+    if (kind === "+") return { kind, number: newNumber++, text };
+    if (kind === " ") { oldNumber++; return { kind, number: newNumber++, text }; }
+    return { kind: "", text: line };
+  });
+}
