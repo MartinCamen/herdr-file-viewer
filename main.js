@@ -1,15 +1,13 @@
 // file-viewer: the pane that shows the file last Cmd-clicked in its tab.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
-import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff } from "./lib.js";
+import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home } from "herdr";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
 const GIT_READ_ONLY = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--"];
-const FILE_MODE = "file";
-const DIFF_MODE = "diff";
 const rowHeight = (size) => Math.ceil(size * 1.8);
 
 function syntaxColors(colors) {
@@ -44,6 +42,7 @@ export default class FileViewer extends View {
     this.rows = [];
     this.mode = FILE_MODE;
     this.watch = null;
+    this.closed = false;
   }
 
   request() {
@@ -54,6 +53,7 @@ export default class FileViewer extends View {
     const request = this.request();
     if (!request || request.seq === this.seq) return;
     this.seq = request.seq;
+    this.mode = modeForRequest(this.mode, true, false);
     cx.spawn(async (cx) => this.load(request, cx));
   }
 
@@ -67,27 +67,38 @@ export default class FileViewer extends View {
     else this.code = this.editorFor(request, text);
     this.rows = root && this.code ? await diffRows(root, request.file) : [];
     if (request.seq !== this.seq) return;
-    if (!this.rows.length) this.mode = FILE_MODE;
     cx.notify();
-    if (this.code) this.follow(request, cx);
+    if (this.code) await this.follow(request, cx);
+  }
+
+  isShowing(request) {
+    return request.seq === this.seq && !this.closed;
   }
 
   async follow(request, cx) {
     this.watch?.cancel();
-    while (request.seq === this.seq) {
-      this.watch = watchFolder(folderOf(request.file));
+    const watchRoot = watchRootFor(request.file, this.root, home());
+    while (watchRoot && this.isShowing(request)) {
+      this.watch = watchFolder(watchRoot);
       const changed = await this.watch;
-      if (request.seq !== this.seq || !changed.length) return;
-      await this.refresh(request, cx);
+      if (!this.isShowing(request)) return;
+      const reclaimed = changed.length === 0;
+      if (reclaimed || isRelevantChange(changed, request.file, watchRoot)) await this.refresh(request, cx);
     }
+  }
+
+  async close() {
+    this.closed = true;
+    this.watch?.cancel();
+    this.code?.release();
   }
 
   async refresh(request, cx) {
     const [text, rows] = await Promise.all([readTextFile(request.file).catch(() => null), this.root ? diffRows(this.root, request.file) : []]);
-    if (request.seq !== this.seq) return;
+    if (!this.isShowing(request)) return;
     if (text !== null && !text.includes("\0") && text !== this.code?.value()) this.replaceKeepingCursor(text);
     this.rows = rows;
-    if (!rows.length) this.mode = FILE_MODE;
+    this.mode = modeForRequest(this.mode, false, rows.length > 0);
     cx.notify();
   }
 

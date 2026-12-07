@@ -92,3 +92,42 @@ export const findViewerPane = (panes, tab) => panes.find((pane) => pane.mod === 
 
 /** @param {string} path */
 export const folderOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
+
+export const FILE_MODE = "file";
+export const DIFF_MODE = "diff";
+
+const GIT_STATE = /\/\.git\/(HEAD|index|refs\/)/;
+
+/**
+ * @param {{kind: string, path?: string | null}} link
+ * @param {{machine: string | null, pane: string | null, tab: string | null}} source
+ */
+export const canOpenHere = (link, source) =>
+  link.kind === "file" && Boolean(link.path) && source.machine === null && Boolean(source.pane) && Boolean(source.tab);
+
+/**
+ * @param {string} currentMode
+ * @param {boolean} isNewRequest
+ * @param {boolean} hasChanges
+ */
+export const modeForRequest = (currentMode, isNewRequest, hasChanges) =>
+  isNewRequest || !hasChanges ? FILE_MODE : currentMode;
+
+/**
+ * @param {string} file
+ * @param {string | null} root
+ * @param {string} home
+ * @returns {string | null}
+ */
+export function watchRootFor(file, root, home) {
+  const folder = root ?? folderOf(file);
+  return folder === home ? null : folder;
+}
+
+/**
+ * @param {string[]} changed
+ * @param {string} file
+ * @param {string} watchRoot
+ */
+export const isRelevantChange = (changed, file, watchRoot) =>
+  changed.some((path) => path === file || path === watchRoot || GIT_STATE.test(path));

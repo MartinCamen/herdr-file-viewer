@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -115,4 +115,71 @@ test("folder of a file is its parent path", () => {
 
 test("folder of a file at the root is the root", () => {
   assert.equal(folderOf("/Foo.php"), "/");
+});
+
+const LOCAL_SOURCE = { terminal: "t1", machine: null, cwd: "/repo", pane: "p1", tab: "tab1", space: "s1" };
+const FILE_LINK = { kind: "file", raw: "/repo/a.php:3", path: "/repo/a.php", line: 3 };
+
+test("a local file click from a pane can open here", () => {
+  assert.equal(canOpenHere(FILE_LINK, LOCAL_SOURCE), true);
+});
+
+test("a click from a terminal without a pane passes to the native opener", () => {
+  assert.equal(canOpenHere(FILE_LINK, { ...LOCAL_SOURCE, pane: null }), false);
+});
+
+test("a click from a remote machine passes", () => {
+  assert.equal(canOpenHere(FILE_LINK, { ...LOCAL_SOURCE, machine: "box" }), false);
+});
+
+test("an unresolved path passes", () => {
+  assert.equal(canOpenHere({ ...FILE_LINK, path: null }, LOCAL_SOURCE), false);
+});
+
+test("a url passes", () => {
+  assert.equal(canOpenHere({ kind: "url", raw: "https://x", url: "https://x" }, LOCAL_SOURCE), false);
+});
+
+test("a new click always shows the file, even when diff was shown", () => {
+  assert.equal(modeForRequest("diff", true, true), "file");
+});
+
+test("a refresh keeps diff while the file still has changes", () => {
+  assert.equal(modeForRequest("diff", false, true), "diff");
+});
+
+test("a refresh falls back to file when the changes are gone", () => {
+  assert.equal(modeForRequest("diff", false, false), "file");
+});
+
+test("watching a repo file watches the repo root", () => {
+  assert.equal(watchRootFor("/repo/app/a.php", "/repo", "/home/me"), "/repo");
+});
+
+test("watching a file outside a repo watches its folder", () => {
+  assert.equal(watchRootFor("/tmp/x/a.txt", null, "/home/me"), "/tmp/x");
+});
+
+test("a file directly in the home folder is not watched", () => {
+  assert.equal(watchRootFor("/home/me/.zshrc", null, "/home/me"), null);
+});
+
+test("a change to the shown file is relevant", () => {
+  assert.equal(isRelevantChange(["/repo/app/a.php"], "/repo/app/a.php", "/repo"), true);
+});
+
+test("a batch containing the watched root means refresh everything", () => {
+  assert.equal(isRelevantChange(["/repo"], "/repo/app/a.php", "/repo"), true);
+});
+
+test("a commit or stage is relevant to the diff", () => {
+  assert.equal(isRelevantChange(["/repo/.git/index"], "/repo/app/a.php", "/repo"), true);
+});
+
+test("a branch ref move is relevant to the diff", () => {
+  assert.equal(isRelevantChange(["/repo/.git/refs/heads/main"], "/repo/app/a.php", "/repo"), true);
+});
+
+test("log writes and vendor churn are not relevant", () => {
+  assert.equal(isRelevantChange(["/repo/storage/logs/laravel.log", "/repo/vendor/x.php", "/repo/.git/objects/ab/cd"], "/repo/app/a.php", "/repo"), false);
 });
