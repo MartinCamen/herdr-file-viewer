@@ -10,7 +10,15 @@ const GIT_READ_ONLY = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c"
 const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--"];
 const rowHeight = (size) => Math.ceil(size * 1.8);
 const charWidth = (size) => size * 0.64;
-const GUTTER_WIDTH = 44;
+const LINE_NUMBER_PADDING = 14;
+const LINE_NUMBER_GAP = 23;
+const MINIMUM_LINE_NUMBER_DIGITS = 2;
+
+function editorTextStyle(cx) {
+  const { mono, mono_md: style } = cx.theme().typography;
+  const lineHeight = style.line_height < 4 ? style.line_height * style.size : style.line_height;
+  return { family: mono, size: style.size, rowHeight: Math.ceil(lineHeight) };
+}
 const NO_LINES = Object.freeze({ text: null, lines: [], longest: 0 });
 const CLOSED_SEARCH = Object.freeze({ open: false, matches: [], index: -1 });
 const FOCUS_COMMAND = "focus";
@@ -287,36 +295,37 @@ export default class FileViewer extends View {
       .when(kind === SEGMENT.CURRENT, (element) => element.bg(colors.ansi3).text_color(colors.background));
   }
 
-  highlightedRow(line, index, currentLine, colors, size) {
-    return h_flex().w_full().h(rowHeight(size)).flex_none().gap(10)
-      .child(div().w(GUTTER_WIDTH).flex_none().text_right().text_color(index === currentLine ? colors.foreground : colors.dim).child(String(index + 1)))
+  highlightedRow(line, index, currentLine, colors, text) {
+    return h_flex().w_full().h(text.rowHeight).flex_none().items_center().gap(LINE_NUMBER_GAP).pl(LINE_NUMBER_PADDING)
+      .child(div().w(text.numberWidth).flex_none().text_right().text_color(index === currentLine ? colors.foreground : colors.dim).child(String(index + 1)))
       .child(h_flex().flex_1().children(lineSegments(line, this.search.matches, this.search.index).map((segment) => this.segment(segment, colors))));
   }
 
-  highlightedBody(colors) {
-    const font = settings(), size = font.font_size, lines = this.linesOfFile(this.code.value());
+  highlightedBody(colors, cx) {
+    const lines = this.linesOfFile(this.code.value()), style = editorTextStyle(cx);
+    const text = { ...style, numberWidth: Math.max(MINIMUM_LINE_NUMBER_DIGITS, String(lines.length).length) * charWidth(style.size) };
     const match = this.search.matches[this.search.index];
     const currentLine = match ? lineIndexOf(lines, match.start) : -1;
-    const width = this.fileLines.longest * charWidth(size) + GUTTER_WIDTH + 40;
-    return div().size_full().relative().font_family(font.font_family).text_size(size)
+    const width = (this.fileLines.longest * charWidth(style.size)) + text.numberWidth + LINE_NUMBER_PADDING + LINE_NUMBER_GAP + 40;
+    return div().size_full().relative().font_family(style.family).text_size(style.size)
       .child(div().id("file-viewer-matches-x").size_full().overflow_x_scrollbar()
-        .child(div().w_full().min_w(width).h_full().child(v_virtual_list("file-viewer-matches", lines.length, rowHeight(size), (index) => String(index),
-          (range) => lines.slice(range.start, range.end).map((line, offset) => this.highlightedRow(line, range.start + offset, currentLine, colors, size)))
+        .child(div().w_full().min_w(width).h_full().child(v_virtual_list("file-viewer-matches", lines.length, text.rowHeight, (index) => String(index),
+          (range) => lines.slice(range.start, range.end).map((line, offset) => this.highlightedRow(line, range.start + offset, currentLine, colors, text)))
           .track_scroll(this.searchScroll).size_full())))
       .child(Scrollbar.vertical("file-viewer-matches").viewport_from_layout().absolute().inset_0());
   }
 
-  fileBody(colors) {
-    if (this.isHighlightingMatches()) return this.highlightedBody(colors);
+  fileBody(colors, cx) {
+    if (this.isHighlightingMatches()) return this.highlightedBody(colors, cx);
     const font = settings();
     return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).size_full();
   }
 
-  body(colors) {
+  body(colors, cx) {
     if (this.code && this.mode === DIFF_MODE) return this.diffBody(colors);
     if (!this.code) return div().p(12).text_color(colors.dim).child(this.error ?? (this.request() ? "Loading file…" : "Cmd-click a file path to show it here"));
     return div().flex_1().min_h(0).relative()
-      .child(this.fileBody(colors))
+      .child(this.fileBody(colors, cx))
       .when(this.search.open, (element) => element.child(this.searchBar(colors)));
   }
 
@@ -326,6 +335,6 @@ export default class FileViewer extends View {
     const colors = theme();
     return this.withSearchActions(v_flex().id("file-viewer").key_context(VIEWER_CONTEXT).track_focus(this.handle)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
       .child(this.header(colors))
-      .child(this.body(colors));
+      .child(this.body(colors, cx));
   }
 }
