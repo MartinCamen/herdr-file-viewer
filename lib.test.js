@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, searchCommandFor, SEARCH } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -232,22 +232,10 @@ test("match label says when nothing matched", () => {
   assert.equal(matchLabel(-1, 0), "No results");
 });
 
-test("cmd-f opens search", () => {
-  assert.equal(searchCommandFor("cmd-f"), SEARCH.OPEN);
+test("find keys are bound inside the viewer's text fields, over the fields' own", () => {
+  assert.deepEqual(searchBindings()[0], { keystroke: "cmd-f", action: "file_viewer_open", context: `${VIEWER_CONTEXT} > Input` });
 });
 
-test("cmd-g goes to the next match", () => {
-  assert.equal(searchCommandFor("cmd-g"), SEARCH.NEXT);
-});
-
-test("cmd-shift-g goes to the previous match", () => {
-  assert.equal(searchCommandFor("cmd-shift-g"), SEARCH.PREVIOUS);
-});
-
-test("escape closes search", () => {
-  assert.equal(searchCommandFor("escape"), SEARCH.CLOSE);
-});
-
-test("other keys are not search commands", () => {
-  assert.equal(searchCommandFor("a"), null);
+test("every search key gets a binding", () => {
+  assert.equal(searchBindings().length, 4);
 });

@@ -16,9 +16,7 @@ right, at the clicked line. When git has uncommitted changes for the file, the p
 ./install.sh
 ```
 
-Copies the mod to `~/.config/herdr-app/mods/file-viewer`, adds its keys (Cmd-F and friends,
-under `mod:file-viewer`) to `~/.config/herdr-app/keys.json` without replacing any you set, and runs
-`herdr-app check`.
+Copies the mod to `~/.config/herdr-app/mods/file-viewer` and runs `herdr-app check`.
 Herdr adds it to your layout's `link_handlers` the first time it sees it.
 
 ## Remove

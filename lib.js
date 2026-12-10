@@ -138,8 +138,16 @@ export const SEARCH = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "pre
 
 const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g": SEARCH.PREVIOUS, escape: SEARCH.CLOSE };
 
-/** @param {string} keystroke */
-export const searchCommandFor = (keystroke) => SEARCH_KEYS[keystroke] ?? null;
+export const VIEWER_CONTEXT = "FileViewer";
+
+const TEXT_FIELD_CONTEXT = "Input";
+const ACTION_PREFIX = "file_viewer_";
+
+/** @param {string} command */
+export const actionFor = (command) => `${ACTION_PREFIX}${command}`;
+
+export const searchBindings = () => Object.entries(SEARCH_KEYS).map(([keystroke, command]) =>
+  ({ keystroke, action: actionFor(command), context: `${VIEWER_CONTEXT} > ${TEXT_FIELD_CONTEXT}` }));
 
 /**
  * @param {string} text

@@ -1,8 +1,0 @@
-{
-  "mod:file-viewer": {
-    "cmd-f": "file-viewer.open",
-    "cmd-g": "file-viewer.next",
-    "cmd-shift-g": "file-viewer.previous",
-    "escape": "file-viewer.close"
-  }
-}
