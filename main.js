@@ -1,7 +1,7 @@
 // file-viewer: the pane that shows the file last Cmd-clicked in its tab.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, v_virtual_list } from "gpui-base";
-import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home } from "herdr";
+import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home, nextCommand } from "herdr";
 import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, searchCommandFor, SEARCH } from "./lib.js";
 
 const MISSING = "This file is no longer available";
@@ -49,6 +49,11 @@ export default class FileViewer extends View {
     this.searchInput = InputState.new({ placeholder: "Find in file" });
     this.searchInput.on("change", (_event, cx) => { this.findFromCursor(); cx.notify(); });
     this.searchInput.on("submit", (event, cx) => this.goToMatch(event.shift ? -1 : 1, cx));
+    cx.spawn(async (cx) => this.listenForCommands(cx));
+  }
+
+  async listenForCommands(cx) {
+    while (!this.closed) this.runSearchCommand(await nextCommand(), cx);
   }
 
   request() {
@@ -124,13 +129,16 @@ export default class FileViewer extends View {
   }
 
   onKey(event, cx) {
-    const command = searchCommandFor(event.keystroke);
-    if (!command || !this.code || (command !== SEARCH.OPEN && !this.search.open)) return;
-    cx.stop_propagation();
+    if (this.runSearchCommand(searchCommandFor(event.keystroke), cx)) cx.stop_propagation();
+  }
+
+  runSearchCommand(command, cx) {
+    if (!Object.values(SEARCH).includes(command) || !this.code || (command !== SEARCH.OPEN && !this.search.open)) return false;
     if (command === SEARCH.OPEN) this.openSearch();
     else if (command === SEARCH.CLOSE) this.closeSearch();
     else this.goToMatch(command === SEARCH.NEXT ? 1 : -1, cx);
     cx.notify();
+    return true;
   }
 
   openSearch() {
