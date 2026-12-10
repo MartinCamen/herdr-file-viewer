@@ -11,8 +11,8 @@ const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-
 const rowHeight = (size) => Math.ceil(size * 1.8);
 const GPUI_LINE_HEIGHT = 1.618;
 const charWidth = (size) => size * 0.6;
-const LINE_NUMBER_PADDING = 8;
-const LINE_NUMBER_GAP = 23;
+const LINE_NUMBER_PADDING = 7;
+const LINE_NUMBER_GAP = 25;
 const MINIMUM_LINE_NUMBER_DIGITS = 2;
 
 function editorTextStyle() {
