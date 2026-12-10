@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -269,12 +269,29 @@ test("tabs expand to the next four-column stop", () => {
   ]);
 });
 
-test("escape closes the find bar while it is open", () => {
-  assert.equal(escapeTarget(true), ESCAPE.FIND_BAR);
+test("escape closes the find bar first, even with unsaved edits", () => {
+  assert.equal(escapeTarget(true, true), ESCAPE.FIND_BAR);
 });
 
-test("escape closes the pane when the find bar is closed", () => {
-  assert.equal(escapeTarget(false), ESCAPE.PANE);
+test("escape closes the pane when nothing is unsaved", () => {
+  assert.equal(escapeTarget(false, false), ESCAPE.PANE);
+});
+
+test("escape asks before discarding unsaved edits", () => {
+  assert.equal(escapeTarget(false, true), ESCAPE.CONFIRM_DISCARD);
+});
+
+test("discard dialog closes the viewer pane when confirmed", () => {
+  assert.deepEqual(discardDialog("p3", "src/a.js").props.command, { name: "pane.close", args: { pane: "p3" } });
+});
+
+test("discard dialog names the file", () => {
+  assert.equal(discardDialog("p3", "src/a.js").props.detail, "Your edits to src/a.js haven't been saved.");
+});
+
+test("discard dialog is a modal confirm", () => {
+  const { mod, kind, modal } = discardDialog("p3", "src/a.js");
+  assert.deepEqual({ mod, kind, modal }, { mod: "confirm", kind: "dialog", modal: true });
 });
 
 test("same text is not an unsaved edit", () => {

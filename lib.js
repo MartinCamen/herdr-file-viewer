@@ -176,10 +176,32 @@ const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g":
 
 export const VIEWER_CONTEXT = "FileViewer";
 
-export const ESCAPE = Object.freeze({ FIND_BAR: "find-bar", PANE: "pane" });
+export const ESCAPE = Object.freeze({ FIND_BAR: "find-bar", CONFIRM_DISCARD: "confirm-discard", PANE: "pane" });
 
-/** @param {boolean} findBarOpen */
-export const escapeTarget = (findBarOpen) => findBarOpen ? ESCAPE.FIND_BAR : ESCAPE.PANE;
+/**
+ * @param {boolean} findBarOpen
+ * @param {boolean} unsavedEdits
+ */
+export function escapeTarget(findBarOpen, unsavedEdits) {
+  if (findBarOpen) return ESCAPE.FIND_BAR;
+  return unsavedEdits ? ESCAPE.CONFIRM_DISCARD : ESCAPE.PANE;
+}
+
+const CONFIRM_MOD = "confirm";
+const CLOSE_PANE = "pane.close";
+const DISCARD_DIALOG_SIZE = Object.freeze({ width: 380, height: 170 });
+
+/**
+ * @param {string} pane the viewer pane to close when the person confirms
+ * @param {string} label the file as the header shows it
+ */
+export const discardDialog = (pane, label) => ({
+  mod: CONFIRM_MOD,
+  kind: "dialog",
+  modal: true,
+  ...DISCARD_DIALOG_SIZE,
+  props: { title: "Discard changes?", detail: `Your edits to ${label} haven't been saved.`, command: { name: CLOSE_PANE, args: { pane } } },
+});
 
 const TEXT_FIELD_CONTEXT = "Input";
 const ACTION_PREFIX = "file_viewer_";
