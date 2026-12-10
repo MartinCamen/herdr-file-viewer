@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -267,4 +267,12 @@ test("tabs expand to the next four-column stop", () => {
   assert.deepEqual(lineSegments({ start: 0, text: "a\tb" }, [{ start: 2, end: 3 }], 0), [
     { text: "a   ", kind: SEGMENT.PLAIN }, { text: "b", kind: SEGMENT.CURRENT },
   ]);
+});
+
+test("escape closes the find bar while it is open", () => {
+  assert.equal(escapeTarget(true), ESCAPE.FIND_BAR);
+});
+
+test("escape closes the pane when the find bar is closed", () => {
+  assert.equal(escapeTarget(false), ESCAPE.PANE);
 });

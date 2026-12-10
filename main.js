@@ -2,7 +2,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home, nextCommand, focused } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, actionFor, VIEWER_CONTEXT, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
@@ -179,10 +179,16 @@ export default class FileViewer extends View {
   }
 
   runSearchCommand(command, cx) {
+    if (command === SEARCH.CLOSE) return this.escape(cx);
     if (!this.code || (command !== SEARCH.OPEN && !this.search.open)) return;
     if (command === SEARCH.OPEN) this.openSearch();
-    else if (command === SEARCH.CLOSE) this.closeSearch();
     else this.goToMatch(command === SEARCH.NEXT ? 1 : -1, cx);
+    cx.notify();
+  }
+
+  escape(cx) {
+    if (escapeTarget(this.search.open) === ESCAPE.PANE) return this.closePane();
+    this.closeSearch();
     cx.notify();
   }
 

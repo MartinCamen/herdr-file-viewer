@@ -149,6 +149,11 @@ const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g":
 
 export const VIEWER_CONTEXT = "FileViewer";
 
+export const ESCAPE = Object.freeze({ FIND_BAR: "find-bar", PANE: "pane" });
+
+/** @param {boolean} findBarOpen */
+export const escapeTarget = (findBarOpen) => findBarOpen ? ESCAPE.FIND_BAR : ESCAPE.PANE;
+
 const TEXT_FIELD_CONTEXT = "Input";
 const ACTION_PREFIX = "file_viewer_";
 
