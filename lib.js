@@ -58,11 +58,20 @@ export function relativeTo(root, path) {
   return root && path.startsWith(prefix) ? path.slice(prefix.length) : path;
 }
 
+const TAB_STOP = 4;
+
+/**
+ * @param {string} text
+ * @param {number} column where the text starts on its line
+ */
+function expandTabsFrom(text, column) {
+  let expanded = "";
+  for (const character of text) expanded += character === "\t" ? " ".repeat(TAB_STOP - ((column + expanded.length) % TAB_STOP)) : character;
+  return expanded;
+}
+
 /** @param {string} text */
-const expandTabs = (text) => text.replace(/[^\t]*\t/g, (chunk) => {
-  const width = chunk.length - 1;
-  return chunk.slice(0, -1).padEnd(width - (width % 4) + 4);
-});
+const expandTabs = (text) => expandTabsFrom(text, 0);
 
 /**
  * @param {string} stdout `git diff` output for one file
@@ -131,3 +140,123 @@ export function watchRootFor(file, root, home) {
  */
 export const isRelevantChange = (changed, file, watchRoot) =>
   changed.some((path) => path === file || path === watchRoot || GIT_STATE.test(path));
+
+/** @typedef {{start: number, end: number}} Match UTF-16 offsets, as the editor counts them */
+
+export const SEARCH = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close" });
+
+const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g": SEARCH.PREVIOUS, escape: SEARCH.CLOSE };
+
+export const VIEWER_CONTEXT = "FileViewer";
+
+const TEXT_FIELD_CONTEXT = "Input";
+const ACTION_PREFIX = "file_viewer_";
+
+/** @param {string} command */
+export const actionFor = (command) => `${ACTION_PREFIX}${command}`;
+
+export const searchBindings = () => Object.entries(SEARCH_KEYS).map(([keystroke, command]) =>
+  ({ keystroke, action: actionFor(command), context: `${VIEWER_CONTEXT} > ${TEXT_FIELD_CONTEXT}` }));
+
+/**
+ * @param {string} text
+ * @param {string} query
+ * @returns {Match[]}
+ */
+export function findMatches(text, query) {
+  if (!query) return [];
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  return [...text.matchAll(pattern)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+}
+
+/**
+ * @param {Match[]} matches
+ * @param {number} offset
+ */
+export function matchAtOrAfter(matches, offset) {
+  if (matches.length === 0) return -1;
+  const index = matches.findIndex((match) => match.start >= offset);
+  return index < 0 ? 0 : index;
+}
+
+/**
+ * @param {number} index
+ * @param {number} count
+ * @param {1 | -1} direction
+ */
+export const stepMatch = (index, count, direction) => (count === 0 ? -1 : (index + direction + count) % count);
+
+/**
+ * @param {number} index
+ * @param {number} count
+ */
+export const matchLabel = (index, count) => (count === 0 ? "No results" : `${index + 1} of ${count}`);
+
+/** @typedef {{start: number, text: string}} Line */
+
+export const SEGMENT = Object.freeze({ PLAIN: "plain", MATCH: "match", CURRENT: "current" });
+
+/**
+ * @param {string} text
+ * @returns {Line[]}
+ */
+export function linesOf(text) {
+  let start = 0;
+  return text.split("\n").map((line) => {
+    const entry = { start, text: line };
+    start += line.length + 1;
+    return entry;
+  });
+}
+
+/**
+ * @param {Line[]} lines
+ * @param {number} offset
+ */
+export function lineIndexOf(lines, offset) {
+  let low = 0, high = lines.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (lines[middle].start <= offset) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
+/**
+ * @param {Match[]} matches sorted
+ * @param {number} offset
+ */
+function firstMatchEndingAfter(matches, offset) {
+  let low = 0, high = matches.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (matches[middle].end <= offset) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * @param {Line} line
+ * @param {Match[]} matches sorted
+ * @param {number} currentIndex
+ * @returns {{text: string, kind: string}[]}
+ */
+export function lineSegments(line, matches, currentIndex) {
+  const end = line.start + line.text.length;
+  const segments = [];
+  let column = 0, cursor = line.start;
+  const push = (to, kind) => {
+    const text = expandTabsFrom(line.text.slice(cursor - line.start, to - line.start), column);
+    if (text) segments.push({ text, kind });
+    column += text.length;
+    cursor = to;
+  };
+  for (let index = firstMatchEndingAfter(matches, line.start); index < matches.length && matches[index].start < end; index++) {
+    push(Math.max(cursor, matches[index].start), SEGMENT.PLAIN);
+    push(Math.min(end, matches[index].end), index === currentIndex ? SEGMENT.CURRENT : SEGMENT.MATCH);
+  }
+  push(end, SEGMENT.PLAIN);
+  return segments.length > 0 ? segments : [{ text: "", kind: SEGMENT.PLAIN }];
+}
