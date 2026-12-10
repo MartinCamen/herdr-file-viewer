@@ -5,7 +5,9 @@ right, at the clicked line. When git has uncommitted changes for the file, the p
 **File | Diff** switch shows them (`git diff HEAD`).
 
 - **Cmd-F** finds text in the file: Enter or Cmd-G for the next match, Shift-Enter or
-  Cmd-Shift-G for the previous one, Escape closes. The current match is selected.
+  Cmd-Shift-G for the previous one, Escape closes. While searching, the file shows as plain
+  text with every match highlighted (the editor can't highlight ranges yet); closing the bar
+  brings back syntax colors with the last match selected.
 - One viewer per tab: the next click replaces the file.
 - The view follows the file: edits and diff refresh while it is shown.
 - Binary files, files over 1 MiB, folders, URLs and remote terminals open the usual way.

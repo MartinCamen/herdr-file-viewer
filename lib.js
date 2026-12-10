@@ -58,11 +58,20 @@ export function relativeTo(root, path) {
   return root && path.startsWith(prefix) ? path.slice(prefix.length) : path;
 }
 
+const TAB_STOP = 4;
+
+/**
+ * @param {string} text
+ * @param {number} column where the text starts on its line
+ */
+function expandTabsFrom(text, column) {
+  let expanded = "";
+  for (const character of text) expanded += character === "\t" ? " ".repeat(TAB_STOP - ((column + expanded.length) % TAB_STOP)) : character;
+  return expanded;
+}
+
 /** @param {string} text */
-const expandTabs = (text) => text.replace(/[^\t]*\t/g, (chunk) => {
-  const width = chunk.length - 1;
-  return chunk.slice(0, -1).padEnd(width - (width % 4) + 4);
-});
+const expandTabs = (text) => expandTabsFrom(text, 0);
 
 /**
  * @param {string} stdout `git diff` output for one file
@@ -182,3 +191,72 @@ export const stepMatch = (index, count, direction) => (count === 0 ? -1 : (index
  * @param {number} count
  */
 export const matchLabel = (index, count) => (count === 0 ? "No results" : `${index + 1} of ${count}`);
+
+/** @typedef {{start: number, text: string}} Line */
+
+export const SEGMENT = Object.freeze({ PLAIN: "plain", MATCH: "match", CURRENT: "current" });
+
+/**
+ * @param {string} text
+ * @returns {Line[]}
+ */
+export function linesOf(text) {
+  let start = 0;
+  return text.split("\n").map((line) => {
+    const entry = { start, text: line };
+    start += line.length + 1;
+    return entry;
+  });
+}
+
+/**
+ * @param {Line[]} lines
+ * @param {number} offset
+ */
+export function lineIndexOf(lines, offset) {
+  let low = 0, high = lines.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (lines[middle].start <= offset) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
+/**
+ * @param {Match[]} matches sorted
+ * @param {number} offset
+ */
+function firstMatchEndingAfter(matches, offset) {
+  let low = 0, high = matches.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (matches[middle].end <= offset) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * @param {Line} line
+ * @param {Match[]} matches sorted
+ * @param {number} currentIndex
+ * @returns {{text: string, kind: string}[]}
+ */
+export function lineSegments(line, matches, currentIndex) {
+  const end = line.start + line.text.length;
+  const segments = [];
+  let column = 0, cursor = line.start;
+  const push = (to, kind) => {
+    const text = expandTabsFrom(line.text.slice(cursor - line.start, to - line.start), column);
+    if (text) segments.push({ text, kind });
+    column += text.length;
+    cursor = to;
+  };
+  for (let index = firstMatchEndingAfter(matches, line.start); index < matches.length && matches[index].start < end; index++) {
+    push(Math.max(cursor, matches[index].start), SEGMENT.PLAIN);
+    push(Math.min(end, matches[index].end), index === currentIndex ? SEGMENT.CURRENT : SEGMENT.MATCH);
+  }
+  push(end, SEGMENT.PLAIN);
+  return segments.length > 0 ? segments : [{ text: "", kind: SEGMENT.PLAIN }];
+}

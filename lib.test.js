@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -238,4 +238,33 @@ test("find keys are bound inside the viewer's text fields, over the fields' own"
 
 test("every search key gets a binding", () => {
   assert.equal(searchBindings().length, 4);
+});
+
+test("lines know where they start in the file", () => {
+  assert.deepEqual(linesOf("ab\ncd"), [{ start: 0, text: "ab" }, { start: 3, text: "cd" }]);
+});
+
+test("an offset belongs to the line it falls in", () => {
+  assert.equal(lineIndexOf(linesOf("ab\ncd\nef"), 4), 1);
+});
+
+test("a line without matches is one plain segment", () => {
+  assert.deepEqual(lineSegments({ start: 0, text: "abc" }, [], -1), [{ text: "abc", kind: SEGMENT.PLAIN }]);
+});
+
+test("a line splits around its matches, marking the current one", () => {
+  const matches = [{ start: 4, end: 5 }, { start: 6, end: 7 }];
+  assert.deepEqual(lineSegments({ start: 3, text: "xaya" }, matches, 1), [
+    { text: "x", kind: SEGMENT.PLAIN }, { text: "a", kind: SEGMENT.MATCH }, { text: "y", kind: SEGMENT.PLAIN }, { text: "a", kind: SEGMENT.CURRENT },
+  ]);
+});
+
+test("matches on other lines leave a line alone", () => {
+  assert.equal(lineSegments({ start: 10, text: "abc" }, [{ start: 0, end: 2 }, { start: 20, end: 22 }], 0).length, 1);
+});
+
+test("tabs expand to the next four-column stop", () => {
+  assert.deepEqual(lineSegments({ start: 0, text: "a\tb" }, [{ start: 2, end: 3 }], 0), [
+    { text: "a   ", kind: SEGMENT.PLAIN }, { text: "b", kind: SEGMENT.CURRENT },
+  ]);
 });
