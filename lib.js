@@ -141,6 +141,33 @@ export function watchRootFor(file, root, home) {
 export const isRelevantChange = (changed, file, watchRoot) =>
   changed.some((path) => path === file || path === watchRoot || GIT_STATE.test(path));
 
+/**
+ * @param {string} saved the text last loaded or written
+ * @param {string} current the editor's text
+ */
+export const hasUnsavedEdits = (saved, current) => saved !== current;
+
+export const DISK = Object.freeze({ UNCHANGED: "unchanged", RELOAD: "reload", ADOPT: "adopt", CONFLICT: "conflict" });
+
+/**
+ * @param {string} saved
+ * @param {string} current
+ * @param {string} disk
+ */
+export function diskChangeAction(saved, current, disk) {
+  if (disk === saved) return DISK.UNCHANGED;
+  if (!hasUnsavedEdits(saved, current)) return DISK.RELOAD;
+  return disk === current ? DISK.ADOPT : DISK.CONFLICT;
+}
+
+/**
+ * @param {boolean} isNewRequest
+ * @param {string | null} saved
+ * @param {string | null} current
+ */
+export const isBlockedByUnsavedEdits = (isNewRequest, saved, current) =>
+  isNewRequest && saved !== null && current !== null && hasUnsavedEdits(saved, current);
+
 /** @typedef {{start: number, end: number}} Match UTF-16 offsets, as the editor counts them */
 
 export const SEARCH = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close" });

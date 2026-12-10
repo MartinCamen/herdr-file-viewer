@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -275,4 +275,44 @@ test("escape closes the find bar while it is open", () => {
 
 test("escape closes the pane when the find bar is closed", () => {
   assert.equal(escapeTarget(false), ESCAPE.PANE);
+});
+
+test("same text is not an unsaved edit", () => {
+  assert.equal(hasUnsavedEdits("a", "a"), false);
+});
+
+test("different text is an unsaved edit", () => {
+  assert.equal(hasUnsavedEdits("a", "ab"), true);
+});
+
+test("disk still matching the snapshot changes nothing", () => {
+  assert.equal(diskChangeAction("a", "ab", "a"), DISK.UNCHANGED);
+});
+
+test("own save is not a conflict", () => {
+  assert.equal(diskChangeAction("ab", "ab", "ab"), DISK.UNCHANGED);
+});
+
+test("disk change without edits reloads", () => {
+  assert.equal(diskChangeAction("a", "a", "b"), DISK.RELOAD);
+});
+
+test("disk matching the edits adopts the disk text as saved", () => {
+  assert.equal(diskChangeAction("a", "b", "b"), DISK.ADOPT);
+});
+
+test("disk change under unsaved edits is a conflict", () => {
+  assert.equal(diskChangeAction("a", "b", "c"), DISK.CONFLICT);
+});
+
+test("a new request waits while edits are unsaved", () => {
+  assert.equal(isBlockedByUnsavedEdits(true, "a", "b"), true);
+});
+
+test("a new request loads when there are no unsaved edits", () => {
+  assert.equal(isBlockedByUnsavedEdits(true, "a", "a"), false);
+});
+
+test("a new request loads when nothing is open", () => {
+  assert.equal(isBlockedByUnsavedEdits(true, null, null), false);
 });
