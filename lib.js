@@ -141,18 +141,82 @@ export function watchRootFor(file, root, home) {
 export const isRelevantChange = (changed, file, watchRoot) =>
   changed.some((path) => path === file || path === watchRoot || GIT_STATE.test(path));
 
+/**
+ * @param {string} saved the text last loaded or written
+ * @param {string} current the editor's text
+ */
+export const hasUnsavedEdits = (saved, current) => saved !== current;
+
+export const DISK = Object.freeze({ UNCHANGED: "unchanged", RELOAD: "reload", ADOPT: "adopt", CONFLICT: "conflict", STALE: "stale" });
+
+/**
+ * @param {string} saved
+ * @param {string} current
+ * @param {string} disk
+ * @param {string} savedAtRead the snapshot when the disk was read; a save since makes the read stale
+ */
+export function diskChangeAction(saved, current, disk, savedAtRead = saved) {
+  if (savedAtRead !== saved) return DISK.STALE;
+  if (disk === saved) return DISK.UNCHANGED;
+  if (!hasUnsavedEdits(saved, current)) return DISK.RELOAD;
+  return disk === current ? DISK.ADOPT : DISK.CONFLICT;
+}
+
+export const SAVE = Object.freeze({ SAVED: "saved", RECREATE: "recreate", CONFLICT: "conflict", FAILED: "failed" });
+
+/**
+ * @param {string} saved the snapshot the refused write expected
+ * @param {string} text what the write tried to save
+ * @param {string | null} disk the file as it is now, null when deleted
+ */
+export function refusedSaveOutcome(saved, text, disk) {
+  if (disk === text) return SAVE.SAVED;
+  if (disk === null) return SAVE.RECREATE;
+  return disk === saved ? SAVE.FAILED : SAVE.CONFLICT;
+}
+
+/**
+ * @param {boolean} isNewRequest
+ * @param {string | null} saved
+ * @param {string | null} current
+ */
+export const isBlockedByUnsavedEdits = (isNewRequest, saved, current) =>
+  isNewRequest && saved !== null && current !== null && hasUnsavedEdits(saved, current);
+
 /** @typedef {{start: number, end: number}} Match UTF-16 offsets, as the editor counts them */
 
-export const SEARCH = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close" });
+export const COMMAND = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close", SAVE: "save" });
 
-const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g": SEARCH.PREVIOUS, escape: SEARCH.CLOSE };
+const VIEWER_KEYS = { "cmd-f": COMMAND.OPEN, "cmd-g": COMMAND.NEXT, "cmd-shift-g": COMMAND.PREVIOUS, escape: COMMAND.CLOSE, "cmd-s": COMMAND.SAVE };
 
 export const VIEWER_CONTEXT = "FileViewer";
 
-export const ESCAPE = Object.freeze({ FIND_BAR: "find-bar", PANE: "pane" });
+export const ESCAPE = Object.freeze({ FIND_BAR: "find-bar", CONFIRM_DISCARD: "confirm-discard", PANE: "pane" });
 
-/** @param {boolean} findBarOpen */
-export const escapeTarget = (findBarOpen) => findBarOpen ? ESCAPE.FIND_BAR : ESCAPE.PANE;
+/**
+ * @param {boolean} findBarOpen
+ * @param {boolean} unsavedEdits
+ */
+export function escapeTarget(findBarOpen, unsavedEdits) {
+  if (findBarOpen) return ESCAPE.FIND_BAR;
+  return unsavedEdits ? ESCAPE.CONFIRM_DISCARD : ESCAPE.PANE;
+}
+
+const CONFIRM_MOD = "confirm";
+const CLOSE_PANE = "pane.close";
+const DISCARD_DIALOG_SIZE = Object.freeze({ width: 380, height: 170 });
+
+/**
+ * @param {string} pane the viewer pane to close when the person confirms
+ * @param {string} label the file as the header shows it
+ */
+export const discardDialog = (pane, label) => ({
+  mod: CONFIRM_MOD,
+  kind: "dialog",
+  modal: true,
+  ...DISCARD_DIALOG_SIZE,
+  props: { title: "Discard changes?", detail: `Your edits to ${label} haven't been saved.`, command: { name: CLOSE_PANE, args: { pane } } },
+});
 
 const TEXT_FIELD_CONTEXT = "Input";
 const ACTION_PREFIX = "file_viewer_";
@@ -160,7 +224,7 @@ const ACTION_PREFIX = "file_viewer_";
 /** @param {string} command */
 export const actionFor = (command) => `${ACTION_PREFIX}${command}`;
 
-export const searchBindings = () => Object.entries(SEARCH_KEYS).map(([keystroke, command]) =>
+export const viewerBindings = () => Object.entries(VIEWER_KEYS).map(([keystroke, command]) =>
   ({ keystroke, action: actionFor(command), context: `${VIEWER_CONTEXT} > ${TEXT_FIELD_CONTEXT}` }));
 
 /**

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog, SAVE, refusedSaveOutcome } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -233,11 +233,15 @@ test("match label says when nothing matched", () => {
 });
 
 test("find keys are bound inside the viewer's text fields, over the fields' own", () => {
-  assert.deepEqual(searchBindings()[0], { keystroke: "cmd-f", action: "file_viewer_open", context: `${VIEWER_CONTEXT} > Input` });
+  assert.deepEqual(viewerBindings()[0], { keystroke: "cmd-f", action: "file_viewer_open", context: `${VIEWER_CONTEXT} > Input` });
 });
 
-test("every search key gets a binding", () => {
-  assert.equal(searchBindings().length, 4);
+test("every viewer key gets a binding", () => {
+  assert.equal(viewerBindings().length, 5);
+});
+
+test("cmd-s saves", () => {
+  assert.ok(viewerBindings().some((binding) => binding.keystroke === "cmd-s" && binding.action === actionFor(COMMAND.SAVE)));
 });
 
 test("lines know where they start in the file", () => {
@@ -269,10 +273,91 @@ test("tabs expand to the next four-column stop", () => {
   ]);
 });
 
-test("escape closes the find bar while it is open", () => {
-  assert.equal(escapeTarget(true), ESCAPE.FIND_BAR);
+test("escape closes the find bar first, even with unsaved edits", () => {
+  assert.equal(escapeTarget(true, true), ESCAPE.FIND_BAR);
 });
 
-test("escape closes the pane when the find bar is closed", () => {
-  assert.equal(escapeTarget(false), ESCAPE.PANE);
+test("escape closes the pane when nothing is unsaved", () => {
+  assert.equal(escapeTarget(false, false), ESCAPE.PANE);
+});
+
+test("escape asks before discarding unsaved edits", () => {
+  assert.equal(escapeTarget(false, true), ESCAPE.CONFIRM_DISCARD);
+});
+
+test("discard dialog closes the viewer pane when confirmed", () => {
+  assert.deepEqual(discardDialog("p3", "src/a.js").props.command, { name: "pane.close", args: { pane: "p3" } });
+});
+
+test("discard dialog names the file", () => {
+  assert.equal(discardDialog("p3", "src/a.js").props.detail, "Your edits to src/a.js haven't been saved.");
+});
+
+test("discard dialog is a modal confirm", () => {
+  const { mod, kind, modal } = discardDialog("p3", "src/a.js");
+  assert.deepEqual({ mod, kind, modal }, { mod: "confirm", kind: "dialog", modal: true });
+});
+
+test("same text is not an unsaved edit", () => {
+  assert.equal(hasUnsavedEdits("a", "a"), false);
+});
+
+test("different text is an unsaved edit", () => {
+  assert.equal(hasUnsavedEdits("a", "ab"), true);
+});
+
+test("disk still matching the snapshot changes nothing", () => {
+  assert.equal(diskChangeAction("a", "ab", "a"), DISK.UNCHANGED);
+});
+
+test("own save is not a conflict", () => {
+  assert.equal(diskChangeAction("ab", "ab", "ab"), DISK.UNCHANGED);
+});
+
+test("disk change without edits reloads", () => {
+  assert.equal(diskChangeAction("a", "a", "b"), DISK.RELOAD);
+});
+
+test("disk matching the edits adopts the disk text as saved", () => {
+  assert.equal(diskChangeAction("a", "b", "b"), DISK.ADOPT);
+});
+
+test("disk change under unsaved edits is a conflict", () => {
+  assert.equal(diskChangeAction("a", "b", "c"), DISK.CONFLICT);
+});
+
+test("a new request waits while edits are unsaved", () => {
+  assert.equal(isBlockedByUnsavedEdits(true, "a", "b"), true);
+});
+
+test("a new request loads when there are no unsaved edits", () => {
+  assert.equal(isBlockedByUnsavedEdits(true, "a", "a"), false);
+});
+
+test("a new request loads when nothing is open", () => {
+  assert.equal(isBlockedByUnsavedEdits(true, null, null), false);
+});
+
+test("a disk read from before a save is stale", () => {
+  assert.equal(diskChangeAction("Bx", "Bx", "B", "B"), DISK.STALE);
+});
+
+test("a disk read with the snapshot unchanged is not stale", () => {
+  assert.equal(diskChangeAction("a", "a", "b", "a"), DISK.RELOAD);
+});
+
+test("a refused save whose text is already on disk counts as saved", () => {
+  assert.equal(refusedSaveOutcome("a", "b", "b"), SAVE.SAVED);
+});
+
+test("a refused save of a deleted file recreates it", () => {
+  assert.equal(refusedSaveOutcome("a", "b", null), SAVE.RECREATE);
+});
+
+test("a refused save over someone else's change is a conflict", () => {
+  assert.equal(refusedSaveOutcome("a", "b", "c"), SAVE.CONFLICT);
+});
+
+test("a refused save with the disk unchanged is a failure", () => {
+  assert.equal(refusedSaveOutcome("a", "b", "a"), SAVE.FAILED);
 });

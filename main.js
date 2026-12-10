@@ -1,11 +1,15 @@
 // file-viewer: the pane that shows the file last Cmd-clicked in its tab.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home, nextCommand, focused } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
+import { props, shared, theme, settings, panes, run, exec, readTextFile, writeTextFile, openOverlay, watchFolder, home, nextCommand, focused } from "herdr";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog, SAVE, refusedSaveOutcome } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
+const CHANGED_ON_DISK = "Changed on disk";
+const RELOAD = "Reload";
+const UNSAVED_MARK = "●";
+const SAVE_FAILED = "Couldn't save";
 const GIT_READ_ONLY = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--"];
 const rowHeight = (size) => Math.ceil(size * 1.8);
@@ -23,14 +27,16 @@ const NO_LINES = Object.freeze({ text: null, lines: [], longest: 0 });
 const CLOSED_SEARCH = Object.freeze({ open: false, matches: [], index: -1 });
 const FOCUS_COMMAND = "focus";
 const ROOT_BINDING_CONTEXT = VIEWER_CONTEXT;
-let searchKeysBound = false;
+let viewerKeysBound = false;
 
-function bindSearchKeys(cx) {
-  if (searchKeysBound) return;
-  const bindings = searchBindings();
+function bindViewerKeys(cx) {
+  if (viewerKeysBound) return;
+  const bindings = viewerBindings();
   cx.bind_keys([...bindings.map((binding) => ({ ...binding, context: ROOT_BINDING_CONTEXT })), ...bindings]);
-  searchKeysBound = true;
+  viewerKeysBound = true;
 }
+
+const saveFailure = (exception) => `${SAVE_FAILED}: ${exception?.message ?? exception}`;
 
 function syntaxColors(colors) {
   return { keyword: colors.ansi5, string: colors.ansi2, comment: colors.dim, function: colors.ansi4, type: colors.ansi3, number: colors.ansi1, constant: colors.ansi6 };
@@ -61,6 +67,10 @@ export default class FileViewer extends View {
     this.root = null;
     this.code = null;
     this.error = null;
+    this.saved = null;
+    this.changedOnDisk = false;
+    this.saveError = null;
+    this.saving = Promise.resolve();
     this.rows = [];
     this.mode = FILE_MODE;
     this.watch = null;
@@ -74,7 +84,7 @@ export default class FileViewer extends View {
     this.searchScroll = VirtualListScrollHandle.new();
     this.fileLines = NO_LINES;
     this.trackFocus(this.searchInput, "search");
-    bindSearchKeys(cx);
+    bindViewerKeys(cx);
     cx.spawn(async (cx) => this.listenForFocus(cx));
   }
 
@@ -105,7 +115,7 @@ export default class FileViewer extends View {
 
   loadIfRequested(cx) {
     const request = this.request();
-    if (!request || request.seq === this.seq) return;
+    if (!request || request.seq === this.seq || isBlockedByUnsavedEdits(true, this.saved, this.code?.value() ?? null)) return;
     this.seq = request.seq;
     this.mode = modeForRequest(this.mode, true, false);
     cx.spawn(async (cx) => this.load(request, cx));
@@ -115,7 +125,7 @@ export default class FileViewer extends View {
     const [text, root] = await Promise.all([readTextFile(request.file).catch(() => undefined), repositoryRoot(request.file)]);
     if (request.seq !== this.seq) return;
     this.code?.release();
-    Object.assign(this, { file: request.file, root, code: null, error: null, search: CLOSED_SEARCH, focusedField: this.focusedField === "code" ? null : this.focusedField });
+    Object.assign(this, { file: request.file, root, code: null, error: null, saved: text ?? null, changedOnDisk: false, saveError: null, search: CLOSED_SEARCH, focusedField: this.focusedField === "code" ? null : this.focusedField });
     if (text === null) this.error = MISSING;
     else if (text === undefined || text.includes("\0")) this.error = UNREADABLE;
     else this.code = this.editorFor(request, text);
@@ -150,13 +160,77 @@ export default class FileViewer extends View {
   }
 
   async refresh(request, cx) {
+    const savedAtRead = this.saved;
     const [text, rows] = await Promise.all([readTextFile(request.file).catch(() => null), this.root ? diffRows(this.root, request.file) : []]);
     if (!this.isShowing(request)) return;
-    if (text !== null && !text.includes("\0") && text !== this.code?.value()) this.replaceKeepingCursor(text);
+    if (text !== null && !text.includes("\0") && this.applyDiskText(text, savedAtRead) === DISK.STALE) return this.refresh(request, cx);
     if (this.search.open) this.findFromCursor();
     this.rows = rows;
     this.mode = modeForRequest(this.mode, false, rows.length > 0);
     cx.notify();
+  }
+
+  applyDiskText(text, savedAtRead) {
+    const action = diskChangeAction(this.saved, this.code.value(), text, savedAtRead);
+    if (action === DISK.RELOAD) this.takeDiskText(text);
+    if (action === DISK.ADOPT) this.markSaved(text);
+    if (action === DISK.CONFLICT) this.changedOnDisk = true;
+    return action;
+  }
+
+  takeDiskText(text) {
+    this.replaceKeepingCursor(text);
+    this.markSaved(text);
+  }
+
+  markSaved(text) {
+    Object.assign(this, { saved: text, changedOnDisk: false, saveError: null });
+  }
+
+  async reload(cx) {
+    const text = await readTextFile(this.file).catch(() => null);
+    if (text === null || text.includes("\0") || !this.code) return;
+    this.takeDiskText(text);
+    cx.notify();
+  }
+
+  hasUnsavedEdits() {
+    return Boolean(this.code) && this.saved !== null && hasUnsavedEdits(this.saved, this.code.value());
+  }
+
+  queueSave(cx) {
+    this.saving = this.saving.then(() => this.save(cx));
+  }
+
+  async save(cx) {
+    if (!this.code) return;
+    const file = this.file, text = this.code.value();
+    try {
+      await writeTextFile(file, text, this.saved);
+      this.markSaved(text);
+    } catch (exception) {
+      await this.explainRefusedSave(file, text, exception);
+    }
+    cx.notify();
+  }
+
+  async explainRefusedSave(file, text, exception) {
+    const disk = await readTextFile(file).catch(() => null);
+    switch (refusedSaveOutcome(this.saved, text, disk)) {
+      case SAVE.SAVED: return this.markSaved(text);
+      case SAVE.RECREATE: return this.recreate(file, text);
+      case SAVE.CONFLICT: this.changedOnDisk = true; return;
+      case SAVE.FAILED: this.saveError = saveFailure(exception);
+    }
+  }
+
+  async recreate(file, text) {
+    try {
+      await writeTextFile(file, text, null);
+      this.markSaved(text);
+    } catch (exception) {
+      this.saveError = saveFailure(exception);
+    }
   }
 
   replaceKeepingCursor(text) {
@@ -166,30 +240,37 @@ export default class FileViewer extends View {
   }
 
   editorFor(request, text) {
-    const code = EditorState.new({ language: languageFor(request.file), value: text, readonly: true, syntax: syntaxColors(theme()) });
+    const code = EditorState.new({ language: languageFor(request.file), value: text, readonly: false, syntax: syntaxColors(theme()) });
     const offset = offsetOfLine(text, request.line);
     code.set_selected_range({ start: offset, end: offset });
     this.trackFocus(code, "code");
+    code.on("change", (_event, cx) => cx.notify());
     return code;
   }
 
-  withSearchActions(element) {
-    return Object.values(SEARCH).reduce((target, command) =>
-      target.on_action(actionFor(command), (_event, cx) => this.runSearchCommand(command, cx)), element);
+  withViewerActions(element) {
+    return Object.values(COMMAND).reduce((target, command) =>
+      target.on_action(actionFor(command), (_event, cx) => this.runCommand(command, cx)), element);
   }
 
-  runSearchCommand(command, cx) {
-    if (command === SEARCH.CLOSE) return this.escape(cx);
-    if (!this.code || (command !== SEARCH.OPEN && !this.search.open)) return;
-    if (command === SEARCH.OPEN) this.openSearch();
-    else this.goToMatch(command === SEARCH.NEXT ? 1 : -1, cx);
+  runCommand(command, cx) {
+    if (command === COMMAND.CLOSE) return this.escape(cx);
+    if (command === COMMAND.SAVE) return cx.spawn(async (cx) => this.queueSave(cx));
+    if (!this.code || (command !== COMMAND.OPEN && !this.search.open)) return;
+    if (command === COMMAND.OPEN) this.openSearch();
+    else this.goToMatch(command === COMMAND.NEXT ? 1 : -1, cx);
     cx.notify();
   }
 
   escape(cx) {
-    if (escapeTarget(this.search.open) === ESCAPE.PANE) return this.closePane();
+    const target = escapeTarget(this.search.open, this.hasUnsavedEdits());
+    if (target !== ESCAPE.FIND_BAR) return this.leave(target);
     this.closeSearch();
     cx.notify();
+  }
+
+  requestClose() {
+    this.leave(escapeTarget(false, this.hasUnsavedEdits()));
   }
 
   openSearch() {
@@ -236,17 +317,34 @@ export default class FileViewer extends View {
     this.searchScroll.scroll_to_item(lineIndexOf(this.linesOfFile(this.code.value()), match.start), "center");
   }
 
-  closePane() {
+  leave(target) {
     const pane = findViewerPane(panes(), props()?.tab ?? "");
-    if (pane) run("pane.close", { pane: pane.pane });
+    if (!pane) return;
+    if (target === ESCAPE.CONFIRM_DISCARD) openOverlay(discardDialog(pane.pane, relativeTo(this.root, this.file)));
+    else run("pane.close", { pane: pane.pane });
   }
 
   header(colors) {
     return h_flex().h(32).flex_none().px(14).gap(8).items_center().text_size(12.5).border_b(1).border_color(colors.border)
-      .child(div().flex_1().min_w(0).truncate().text_color(colors.muted).child(this.file ? relativeTo(this.root, this.file) : "File viewer"))
+      .child(this.fileLabel(colors))
+      .when(this.changedOnDisk, (element) => element.child(this.diskNotice(colors)))
+      .when(Boolean(this.saveError), (element) => element.child(div().flex_none().text_color(colors.ansi1).child(this.saveError ?? "")))
       .when(this.rows.length > 0, (element) => element.child(this.modeSwitch(colors)))
       .child(div().id("file-viewer-close").w(20).text_center().cursor_pointer().text_color(colors.dim).hover((style) => style.text_color(colors.foreground))
-        .on_click(() => this.closePane()).child("×"));
+        .on_click(() => this.requestClose()).child("×"));
+  }
+
+  fileLabel(colors) {
+    return h_flex().flex_1().min_w(0).gap(6).items_center()
+      .when(this.hasUnsavedEdits(), (element) => element.child(div().flex_none().text_color(colors.ansi3).child(UNSAVED_MARK)))
+      .child(div().min_w(0).truncate().text_color(colors.muted).child(this.file ? relativeTo(this.root, this.file) : "File viewer"));
+  }
+
+  diskNotice(colors) {
+    return h_flex().flex_none().gap(6).items_center().text_color(colors.ansi3)
+      .child(div().child(CHANGED_ON_DISK))
+      .child(div().id("file-viewer-reload").text_decoration_1().cursor_pointer().hover((style) => style.text_color(colors.foreground))
+        .on_click((_event, cx) => cx.spawn(async (cx) => this.reload(cx))).child(RELOAD));
   }
 
   modeSwitch(colors) {
@@ -338,7 +436,7 @@ export default class FileViewer extends View {
     this.loadIfRequested(cx);
     this.claimFocusFromPaneHeader(cx);
     const colors = theme();
-    return this.withSearchActions(v_flex().id("file-viewer").key_context(VIEWER_CONTEXT).track_focus(this.handle)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
+    return this.withViewerActions(v_flex().id("file-viewer").key_context(VIEWER_CONTEXT).track_focus(this.handle)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
       .child(this.header(colors))
       .child(this.body(colors));
   }
