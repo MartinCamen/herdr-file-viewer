@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, searchCommandFor, SEARCH } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -182,4 +182,72 @@ test("a branch ref move is relevant to the diff", () => {
 
 test("log writes and vendor churn are not relevant", () => {
   assert.equal(isRelevantChange(["/repo/storage/logs/laravel.log", "/repo/vendor/x.php", "/repo/.git/objects/ab/cd"], "/repo/app/a.php", "/repo"), false);
+});
+
+test("search finds every match, ignoring case", () => {
+  assert.deepEqual(findMatches("API api Api", "api"), [{ start: 0, end: 3 }, { start: 4, end: 7 }, { start: 8, end: 11 }]);
+});
+
+test("search treats the query as plain text, not a pattern", () => {
+  assert.deepEqual(findMatches("a.b axb", "a.b"), [{ start: 0, end: 3 }]);
+});
+
+test("an empty query finds nothing", () => {
+  assert.deepEqual(findMatches("anything", ""), []);
+});
+
+test("search does not overlap matches", () => {
+  assert.equal(findMatches("aaaa", "aa").length, 2);
+});
+
+test("search starts at the first match from the cursor", () => {
+  assert.equal(matchAtOrAfter([{ start: 2, end: 3 }, { start: 9, end: 10 }], 5), 1);
+});
+
+test("search wraps to the first match when the cursor is past the last", () => {
+  assert.equal(matchAtOrAfter([{ start: 2, end: 3 }], 5), 0);
+});
+
+test("no matches gives no current match", () => {
+  assert.equal(matchAtOrAfter([], 0), -1);
+});
+
+test("next match wraps from the last to the first", () => {
+  assert.equal(stepMatch(2, 3, 1), 0);
+});
+
+test("previous match wraps from the first to the last", () => {
+  assert.equal(stepMatch(0, 3, -1), 2);
+});
+
+test("stepping without matches stays at no match", () => {
+  assert.equal(stepMatch(-1, 0, 1), -1);
+});
+
+test("match label counts from one", () => {
+  assert.equal(matchLabel(1, 15), "2 of 15");
+});
+
+test("match label says when nothing matched", () => {
+  assert.equal(matchLabel(-1, 0), "No results");
+});
+
+test("cmd-f opens search", () => {
+  assert.equal(searchCommandFor("cmd-f"), SEARCH.OPEN);
+});
+
+test("cmd-g goes to the next match", () => {
+  assert.equal(searchCommandFor("cmd-g"), SEARCH.NEXT);
+});
+
+test("cmd-shift-g goes to the previous match", () => {
+  assert.equal(searchCommandFor("cmd-shift-g"), SEARCH.PREVIOUS);
+});
+
+test("escape closes search", () => {
+  assert.equal(searchCommandFor("escape"), SEARCH.CLOSE);
+});
+
+test("other keys are not search commands", () => {
+  assert.equal(searchCommandFor("a"), null);
 });

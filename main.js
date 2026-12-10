@@ -1,14 +1,15 @@
 // file-viewer: the pane that shows the file last Cmd-clicked in its tab.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, v_virtual_list } from "gpui-base";
 import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange } from "./lib.js";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, searchCommandFor, SEARCH } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
 const GIT_READ_ONLY = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--"];
 const rowHeight = (size) => Math.ceil(size * 1.8);
+const CLOSED_SEARCH = Object.freeze({ open: false, matches: [], index: -1 });
 
 function syntaxColors(colors) {
   return { keyword: colors.ansi5, string: colors.ansi2, comment: colors.dim, function: colors.ansi4, type: colors.ansi3, number: colors.ansi1, constant: colors.ansi6 };
@@ -33,7 +34,7 @@ async function diffRows(root, file) {
 }
 
 export default class FileViewer extends View {
-  init() {
+  init(_props, cx) {
     this.seq = 0;
     this.file = null;
     this.root = null;
@@ -43,6 +44,11 @@ export default class FileViewer extends View {
     this.mode = FILE_MODE;
     this.watch = null;
     this.closed = false;
+    this.handle = cx.focus_handle();
+    this.search = CLOSED_SEARCH;
+    this.searchInput = InputState.new({ placeholder: "Find in file" });
+    this.searchInput.on("change", (_event, cx) => { this.findFromCursor(); cx.notify(); });
+    this.searchInput.on("submit", (event, cx) => this.goToMatch(event.shift ? -1 : 1, cx));
   }
 
   request() {
@@ -61,7 +67,7 @@ export default class FileViewer extends View {
     const [text, root] = await Promise.all([readTextFile(request.file).catch(() => undefined), repositoryRoot(request.file)]);
     if (request.seq !== this.seq) return;
     this.code?.release();
-    Object.assign(this, { file: request.file, root, code: null, error: null });
+    Object.assign(this, { file: request.file, root, code: null, error: null, search: CLOSED_SEARCH });
     if (text === null) this.error = MISSING;
     else if (text === undefined || text.includes("\0")) this.error = UNREADABLE;
     else this.code = this.editorFor(request, text);
@@ -91,12 +97,14 @@ export default class FileViewer extends View {
     this.closed = true;
     this.watch?.cancel();
     this.code?.release();
+    this.searchInput.release();
   }
 
   async refresh(request, cx) {
     const [text, rows] = await Promise.all([readTextFile(request.file).catch(() => null), this.root ? diffRows(this.root, request.file) : []]);
     if (!this.isShowing(request)) return;
     if (text !== null && !text.includes("\0") && text !== this.code?.value()) this.replaceKeepingCursor(text);
+    if (this.search.open) this.findFromCursor();
     this.rows = rows;
     this.mode = modeForRequest(this.mode, false, rows.length > 0);
     cx.notify();
@@ -113,6 +121,46 @@ export default class FileViewer extends View {
     const offset = offsetOfLine(text, request.line);
     code.set_selected_range({ start: offset, end: offset });
     return code;
+  }
+
+  onKey(event, cx) {
+    const command = searchCommandFor(event.keystroke);
+    if (!command || !this.code || (command !== SEARCH.OPEN && !this.search.open)) return;
+    cx.stop_propagation();
+    if (command === SEARCH.OPEN) this.openSearch();
+    else if (command === SEARCH.CLOSE) this.closeSearch();
+    else this.goToMatch(command === SEARCH.NEXT ? 1 : -1, cx);
+    cx.notify();
+  }
+
+  openSearch() {
+    this.mode = FILE_MODE;
+    this.search = { ...this.search, open: true };
+    this.searchInput.focus();
+    this.searchInput.set_selected_range({ start: 0, end: this.searchInput.value().length });
+    this.findFromCursor();
+  }
+
+  closeSearch() {
+    this.search = CLOSED_SEARCH;
+    this.code?.focus();
+  }
+
+  findFromCursor() {
+    const matches = findMatches(this.code?.value() ?? "", this.searchInput.value());
+    this.search = { open: true, matches, index: matchAtOrAfter(matches, this.code?.selected_range().start ?? 0) };
+    this.selectCurrentMatch();
+  }
+
+  goToMatch(direction, cx) {
+    this.search = { ...this.search, index: stepMatch(this.search.index, this.search.matches.length, direction) };
+    this.selectCurrentMatch();
+    cx.notify();
+  }
+
+  selectCurrentMatch() {
+    const match = this.search.matches[this.search.index];
+    if (match) this.code.set_selected_range(match);
   }
 
   closePane() {
@@ -158,17 +206,34 @@ export default class FileViewer extends View {
       .child(Scrollbar.vertical("file-viewer-diff").viewport_from_layout().absolute().inset_0());
   }
 
+  searchBar(colors) {
+    const button = (id, label, onClick) => div().id(`file-viewer-search-${id}`).w(22).h(22).flex().items_center().justify_center().rounded(5)
+      .cursor_pointer().text_color(colors.dim).hover((style) => style.bg(colors.hover).text_color(colors.foreground))
+      .on_click((_event, cx) => onClick(cx)).child(label);
+    const hasQuery = this.searchInput.value() !== "";
+    return h_flex().id("file-viewer-search").absolute().top(8).right(16).w(320).h(36).pl(10).pr(6).gap(4).items_center()
+      .rounded(8).border_1().border_color(colors.border).bg(colors.popover).shadow_md().text_size(12.5)
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .child(div().flex_1().min_w(0).child(Input.new(this.searchInput).w_full().text_size(12.5).text_color(colors.foreground)))
+      .when(hasQuery, (element) => element.child(div().flex_none().px(4).text_color(colors.dim).child(matchLabel(this.search.index, this.search.matches.length))))
+      .child(button("previous", "↑", (cx) => this.goToMatch(-1, cx)))
+      .child(button("next", "↓", (cx) => this.goToMatch(1, cx)))
+      .child(button("close", "×", (cx) => { this.closeSearch(); cx.notify(); }));
+  }
+
   body(colors) {
     if (this.code && this.mode === DIFF_MODE) return this.diffBody(colors);
     if (!this.code) return div().p(12).text_color(colors.dim).child(this.error ?? (this.request() ? "Loading file…" : "Cmd-click a file path to show it here"));
     const font = settings();
-    return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
+    return div().flex_1().min_h(0).relative()
+      .child(Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).size_full())
+      .when(this.search.open, (element) => element.child(this.searchBar(colors)));
   }
 
   render(cx) {
     this.loadIfRequested(cx);
     const colors = theme();
-    return v_flex().id("file-viewer").size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
+    return v_flex().id("file-viewer").track_focus(this.handle).on_key_down((event, cx) => this.onKey(event, cx)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
       .child(this.header(colors))
       .child(this.body(colors));
   }

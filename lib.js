@@ -131,3 +131,46 @@ export function watchRootFor(file, root, home) {
  */
 export const isRelevantChange = (changed, file, watchRoot) =>
   changed.some((path) => path === file || path === watchRoot || GIT_STATE.test(path));
+
+/** @typedef {{start: number, end: number}} Match UTF-16 offsets, as the editor counts them */
+
+export const SEARCH = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close" });
+
+const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g": SEARCH.PREVIOUS, escape: SEARCH.CLOSE };
+
+/** @param {string} keystroke */
+export const searchCommandFor = (keystroke) => SEARCH_KEYS[keystroke] ?? null;
+
+/**
+ * @param {string} text
+ * @param {string} query
+ * @returns {Match[]}
+ */
+export function findMatches(text, query) {
+  if (!query) return [];
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  return [...text.matchAll(pattern)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+}
+
+/**
+ * @param {Match[]} matches
+ * @param {number} offset
+ */
+export function matchAtOrAfter(matches, offset) {
+  if (matches.length === 0) return -1;
+  const index = matches.findIndex((match) => match.start >= offset);
+  return index < 0 ? 0 : index;
+}
+
+/**
+ * @param {number} index
+ * @param {number} count
+ * @param {1 | -1} direction
+ */
+export const stepMatch = (index, count, direction) => (count === 0 ? -1 : (index + direction + count) % count);
+
+/**
+ * @param {number} index
+ * @param {number} count
+ */
+export const matchLabel = (index, count) => (count === 0 ? "No results" : `${index + 1} of ${count}`);
