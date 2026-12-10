@@ -147,17 +147,32 @@ export const isRelevantChange = (changed, file, watchRoot) =>
  */
 export const hasUnsavedEdits = (saved, current) => saved !== current;
 
-export const DISK = Object.freeze({ UNCHANGED: "unchanged", RELOAD: "reload", ADOPT: "adopt", CONFLICT: "conflict" });
+export const DISK = Object.freeze({ UNCHANGED: "unchanged", RELOAD: "reload", ADOPT: "adopt", CONFLICT: "conflict", STALE: "stale" });
 
 /**
  * @param {string} saved
  * @param {string} current
  * @param {string} disk
+ * @param {string} savedAtRead the snapshot when the disk was read; a save since makes the read stale
  */
-export function diskChangeAction(saved, current, disk) {
+export function diskChangeAction(saved, current, disk, savedAtRead = saved) {
+  if (savedAtRead !== saved) return DISK.STALE;
   if (disk === saved) return DISK.UNCHANGED;
   if (!hasUnsavedEdits(saved, current)) return DISK.RELOAD;
   return disk === current ? DISK.ADOPT : DISK.CONFLICT;
+}
+
+export const SAVE = Object.freeze({ SAVED: "saved", RECREATE: "recreate", CONFLICT: "conflict", FAILED: "failed" });
+
+/**
+ * @param {string} saved the snapshot the refused write expected
+ * @param {string} text what the write tried to save
+ * @param {string | null} disk the file as it is now, null when deleted
+ */
+export function refusedSaveOutcome(saved, text, disk) {
+  if (disk === text) return SAVE.SAVED;
+  if (disk === null) return SAVE.RECREATE;
+  return disk === saved ? SAVE.FAILED : SAVE.CONFLICT;
 }
 
 /**

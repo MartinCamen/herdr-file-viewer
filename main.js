@@ -2,7 +2,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { props, shared, theme, settings, panes, run, exec, readTextFile, writeTextFile, openOverlay, watchFolder, home, nextCommand, focused } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog } from "./lib.js";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog, SAVE, refusedSaveOutcome } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
@@ -36,6 +36,8 @@ function bindViewerKeys(cx) {
   viewerKeysBound = true;
 }
 
+const saveFailure = (exception) => `${SAVE_FAILED}: ${exception?.message ?? exception}`;
+
 function syntaxColors(colors) {
   return { keyword: colors.ansi5, string: colors.ansi2, comment: colors.dim, function: colors.ansi4, type: colors.ansi3, number: colors.ansi1, constant: colors.ansi6 };
 }
@@ -68,6 +70,7 @@ export default class FileViewer extends View {
     this.saved = null;
     this.changedOnDisk = false;
     this.saveError = null;
+    this.saving = Promise.resolve();
     this.rows = [];
     this.mode = FILE_MODE;
     this.watch = null;
@@ -157,25 +160,30 @@ export default class FileViewer extends View {
   }
 
   async refresh(request, cx) {
+    const savedAtRead = this.saved;
     const [text, rows] = await Promise.all([readTextFile(request.file).catch(() => null), this.root ? diffRows(this.root, request.file) : []]);
     if (!this.isShowing(request)) return;
-    if (text !== null && !text.includes("\0")) this.applyDiskText(text);
+    if (text !== null && !text.includes("\0") && this.applyDiskText(text, savedAtRead) === DISK.STALE) return this.refresh(request, cx);
     if (this.search.open) this.findFromCursor();
     this.rows = rows;
     this.mode = modeForRequest(this.mode, false, rows.length > 0);
     cx.notify();
   }
 
-  applyDiskText(text) {
-    switch (diskChangeAction(this.saved, this.code.value(), text)) {
-      case DISK.RELOAD: return this.takeDiskText(text);
-      case DISK.ADOPT: return Object.assign(this, { saved: text, changedOnDisk: false });
-      case DISK.CONFLICT: this.changedOnDisk = true;
-    }
+  applyDiskText(text, savedAtRead) {
+    const action = diskChangeAction(this.saved, this.code.value(), text, savedAtRead);
+    if (action === DISK.RELOAD) this.takeDiskText(text);
+    if (action === DISK.ADOPT) this.markSaved(text);
+    if (action === DISK.CONFLICT) this.changedOnDisk = true;
+    return action;
   }
 
   takeDiskText(text) {
     this.replaceKeepingCursor(text);
+    this.markSaved(text);
+  }
+
+  markSaved(text) {
     Object.assign(this, { saved: text, changedOnDisk: false, saveError: null });
   }
 
@@ -190,21 +198,39 @@ export default class FileViewer extends View {
     return Boolean(this.code) && this.saved !== null && hasUnsavedEdits(this.saved, this.code.value());
   }
 
+  queueSave(cx) {
+    this.saving = this.saving.then(() => this.save(cx));
+  }
+
   async save(cx) {
+    if (!this.code) return;
     const file = this.file, text = this.code.value();
     try {
       await writeTextFile(file, text, this.saved);
-      Object.assign(this, { saved: text, changedOnDisk: false, saveError: null });
+      this.markSaved(text);
     } catch (exception) {
-      await this.explainRefusedSave(file, exception);
+      await this.explainRefusedSave(file, text, exception);
     }
     cx.notify();
   }
 
-  async explainRefusedSave(file, exception) {
+  async explainRefusedSave(file, text, exception) {
     const disk = await readTextFile(file).catch(() => null);
-    if (disk !== this.saved) this.changedOnDisk = true;
-    else this.saveError = `${SAVE_FAILED}: ${exception?.message ?? exception}`;
+    switch (refusedSaveOutcome(this.saved, text, disk)) {
+      case SAVE.SAVED: return this.markSaved(text);
+      case SAVE.RECREATE: return this.recreate(file, text);
+      case SAVE.CONFLICT: this.changedOnDisk = true; return;
+      case SAVE.FAILED: this.saveError = saveFailure(exception);
+    }
+  }
+
+  async recreate(file, text) {
+    try {
+      await writeTextFile(file, text, null);
+      this.markSaved(text);
+    } catch (exception) {
+      this.saveError = saveFailure(exception);
+    }
   }
 
   replaceKeepingCursor(text) {
@@ -229,7 +255,7 @@ export default class FileViewer extends View {
 
   runCommand(command, cx) {
     if (command === COMMAND.CLOSE) return this.escape(cx);
-    if (command === COMMAND.SAVE) return this.code && cx.spawn(async (cx) => this.save(cx));
+    if (command === COMMAND.SAVE) return cx.spawn(async (cx) => this.queueSave(cx));
     if (!this.code || (command !== COMMAND.OPEN && !this.search.open)) return;
     if (command === COMMAND.OPEN) this.openSearch();
     else this.goToMatch(command === COMMAND.NEXT ? 1 : -1, cx);

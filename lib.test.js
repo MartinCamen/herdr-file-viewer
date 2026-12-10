@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog, SAVE, refusedSaveOutcome } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -336,4 +336,28 @@ test("a new request loads when there are no unsaved edits", () => {
 
 test("a new request loads when nothing is open", () => {
   assert.equal(isBlockedByUnsavedEdits(true, null, null), false);
+});
+
+test("a disk read from before a save is stale", () => {
+  assert.equal(diskChangeAction("Bx", "Bx", "B", "B"), DISK.STALE);
+});
+
+test("a disk read with the snapshot unchanged is not stale", () => {
+  assert.equal(diskChangeAction("a", "a", "b", "a"), DISK.RELOAD);
+});
+
+test("a refused save whose text is already on disk counts as saved", () => {
+  assert.equal(refusedSaveOutcome("a", "b", "b"), SAVE.SAVED);
+});
+
+test("a refused save of a deleted file recreates it", () => {
+  assert.equal(refusedSaveOutcome("a", "b", null), SAVE.RECREATE);
+});
+
+test("a refused save over someone else's change is a conflict", () => {
+  assert.equal(refusedSaveOutcome("a", "b", "c"), SAVE.CONFLICT);
+});
+
+test("a refused save with the disk unchanged is a failure", () => {
+  assert.equal(refusedSaveOutcome("a", "b", "a"), SAVE.FAILED);
 });
