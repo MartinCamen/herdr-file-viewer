@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog } from "./lib.js";
+import { requestKey, nextRequest, isViewableText, languageFor, offsetOfLine, relativeTo, parseDiff, findViewerPane, folderOf, canOpenHere, isRelevantChange, modeForRequest, watchRootFor, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT, hasUnsavedEdits, DISK, diskChangeAction, isBlockedByUnsavedEdits, discardDialog } from "./lib.js";
 
 test("request key is scoped to the tab", () => {
   assert.equal(requestKey("t1"), "file-viewer:t1");
@@ -233,11 +233,15 @@ test("match label says when nothing matched", () => {
 });
 
 test("find keys are bound inside the viewer's text fields, over the fields' own", () => {
-  assert.deepEqual(searchBindings()[0], { keystroke: "cmd-f", action: "file_viewer_open", context: `${VIEWER_CONTEXT} > Input` });
+  assert.deepEqual(viewerBindings()[0], { keystroke: "cmd-f", action: "file_viewer_open", context: `${VIEWER_CONTEXT} > Input` });
 });
 
-test("every search key gets a binding", () => {
-  assert.equal(searchBindings().length, 4);
+test("every viewer key gets a binding", () => {
+  assert.equal(viewerBindings().length, 5);
+});
+
+test("cmd-s saves", () => {
+  assert.ok(viewerBindings().some((binding) => binding.keystroke === "cmd-s" && binding.action === actionFor(COMMAND.SAVE)));
 });
 
 test("lines know where they start in the file", () => {

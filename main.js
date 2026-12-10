@@ -2,7 +2,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Input, InputState, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { props, shared, theme, settings, panes, run, exec, readTextFile, watchFolder, home, nextCommand, focused } from "herdr";
-import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, SEARCH, searchBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
+import { requestKey, languageFor, offsetOfLine, relativeTo, folderOf, findViewerPane, parseDiff, FILE_MODE, DIFF_MODE, modeForRequest, watchRootFor, isRelevantChange, findMatches, matchAtOrAfter, stepMatch, matchLabel, COMMAND, viewerBindings, actionFor, VIEWER_CONTEXT, ESCAPE, escapeTarget, linesOf, lineIndexOf, lineSegments, SEGMENT } from "./lib.js";
 
 const MISSING = "This file is no longer available";
 const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)";
@@ -23,13 +23,13 @@ const NO_LINES = Object.freeze({ text: null, lines: [], longest: 0 });
 const CLOSED_SEARCH = Object.freeze({ open: false, matches: [], index: -1 });
 const FOCUS_COMMAND = "focus";
 const ROOT_BINDING_CONTEXT = VIEWER_CONTEXT;
-let searchKeysBound = false;
+let viewerKeysBound = false;
 
-function bindSearchKeys(cx) {
-  if (searchKeysBound) return;
-  const bindings = searchBindings();
+function bindViewerKeys(cx) {
+  if (viewerKeysBound) return;
+  const bindings = viewerBindings();
   cx.bind_keys([...bindings.map((binding) => ({ ...binding, context: ROOT_BINDING_CONTEXT })), ...bindings]);
-  searchKeysBound = true;
+  viewerKeysBound = true;
 }
 
 function syntaxColors(colors) {
@@ -74,7 +74,7 @@ export default class FileViewer extends View {
     this.searchScroll = VirtualListScrollHandle.new();
     this.fileLines = NO_LINES;
     this.trackFocus(this.searchInput, "search");
-    bindSearchKeys(cx);
+    bindViewerKeys(cx);
     cx.spawn(async (cx) => this.listenForFocus(cx));
   }
 
@@ -173,16 +173,16 @@ export default class FileViewer extends View {
     return code;
   }
 
-  withSearchActions(element) {
-    return Object.values(SEARCH).reduce((target, command) =>
-      target.on_action(actionFor(command), (_event, cx) => this.runSearchCommand(command, cx)), element);
+  withViewerActions(element) {
+    return Object.values(COMMAND).reduce((target, command) =>
+      target.on_action(actionFor(command), (_event, cx) => this.runCommand(command, cx)), element);
   }
 
-  runSearchCommand(command, cx) {
-    if (command === SEARCH.CLOSE) return this.escape(cx);
-    if (!this.code || (command !== SEARCH.OPEN && !this.search.open)) return;
-    if (command === SEARCH.OPEN) this.openSearch();
-    else this.goToMatch(command === SEARCH.NEXT ? 1 : -1, cx);
+  runCommand(command, cx) {
+    if (command === COMMAND.CLOSE) return this.escape(cx);
+    if (!this.code || (command !== COMMAND.OPEN && !this.search.open)) return;
+    if (command === COMMAND.OPEN) this.openSearch();
+    else this.goToMatch(command === COMMAND.NEXT ? 1 : -1, cx);
     cx.notify();
   }
 
@@ -338,7 +338,7 @@ export default class FileViewer extends View {
     this.loadIfRequested(cx);
     this.claimFocusFromPaneHeader(cx);
     const colors = theme();
-    return this.withSearchActions(v_flex().id("file-viewer").key_context(VIEWER_CONTEXT).track_focus(this.handle)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
+    return this.withViewerActions(v_flex().id("file-viewer").key_context(VIEWER_CONTEXT).track_focus(this.handle)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
       .child(this.header(colors))
       .child(this.body(colors));
   }

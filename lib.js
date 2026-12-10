@@ -170,9 +170,9 @@ export const isBlockedByUnsavedEdits = (isNewRequest, saved, current) =>
 
 /** @typedef {{start: number, end: number}} Match UTF-16 offsets, as the editor counts them */
 
-export const SEARCH = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close" });
+export const COMMAND = Object.freeze({ OPEN: "open", NEXT: "next", PREVIOUS: "previous", CLOSE: "close", SAVE: "save" });
 
-const SEARCH_KEYS = { "cmd-f": SEARCH.OPEN, "cmd-g": SEARCH.NEXT, "cmd-shift-g": SEARCH.PREVIOUS, escape: SEARCH.CLOSE };
+const VIEWER_KEYS = { "cmd-f": COMMAND.OPEN, "cmd-g": COMMAND.NEXT, "cmd-shift-g": COMMAND.PREVIOUS, escape: COMMAND.CLOSE, "cmd-s": COMMAND.SAVE };
 
 export const VIEWER_CONTEXT = "FileViewer";
 
@@ -209,7 +209,7 @@ const ACTION_PREFIX = "file_viewer_";
 /** @param {string} command */
 export const actionFor = (command) => `${ACTION_PREFIX}${command}`;
 
-export const searchBindings = () => Object.entries(SEARCH_KEYS).map(([keystroke, command]) =>
+export const viewerBindings = () => Object.entries(VIEWER_KEYS).map(([keystroke, command]) =>
   ({ keystroke, action: actionFor(command), context: `${VIEWER_CONTEXT} > ${TEXT_FIELD_CONTEXT}` }));
 
 /**
