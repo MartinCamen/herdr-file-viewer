@@ -9,15 +9,15 @@ const UNREADABLE = "Cannot preview this file (binary, too large, or unreadable)"
 const GIT_READ_ONLY = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const DIFF = ["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--"];
 const rowHeight = (size) => Math.ceil(size * 1.8);
-const charWidth = (size) => size * 0.64;
-const LINE_NUMBER_PADDING = 14;
+const GPUI_LINE_HEIGHT = 1.618;
+const charWidth = (size) => size * 0.6;
+const LINE_NUMBER_PADDING = 8;
 const LINE_NUMBER_GAP = 23;
 const MINIMUM_LINE_NUMBER_DIGITS = 2;
 
-function editorTextStyle(cx) {
-  const { mono, mono_md: style } = cx.theme().typography;
-  const lineHeight = style.line_height < 4 ? style.line_height * style.size : style.line_height;
-  return { family: mono, size: style.size, rowHeight: Math.ceil(lineHeight) };
+function editorTextStyle() {
+  const { font_family: family, font_size: size } = settings();
+  return { family, size, rowHeight: Math.round(size * GPUI_LINE_HEIGHT) };
 }
 const NO_LINES = Object.freeze({ text: null, lines: [], longest: 0 });
 const CLOSED_SEARCH = Object.freeze({ open: false, matches: [], index: -1 });
@@ -175,16 +175,15 @@ export default class FileViewer extends View {
 
   withSearchActions(element) {
     return Object.values(SEARCH).reduce((target, command) =>
-      target.on_action(actionFor(command), (_event, cx) => { if (!this.runSearchCommand(command, cx)) cx.propagate(); }), element);
+      target.on_action(actionFor(command), (_event, cx) => this.runSearchCommand(command, cx)), element);
   }
 
   runSearchCommand(command, cx) {
-    if (!this.code || (command !== SEARCH.OPEN && !this.search.open)) return false;
+    if (!this.code || (command !== SEARCH.OPEN && !this.search.open)) return;
     if (command === SEARCH.OPEN) this.openSearch();
     else if (command === SEARCH.CLOSE) this.closeSearch();
     else this.goToMatch(command === SEARCH.NEXT ? 1 : -1, cx);
     cx.notify();
-    return true;
   }
 
   openSearch() {
@@ -301,8 +300,8 @@ export default class FileViewer extends View {
       .child(h_flex().flex_1().children(lineSegments(line, this.search.matches, this.search.index).map((segment) => this.segment(segment, colors))));
   }
 
-  highlightedBody(colors, cx) {
-    const lines = this.linesOfFile(this.code.value()), style = editorTextStyle(cx);
+  highlightedBody(colors) {
+    const lines = this.linesOfFile(this.code.value()), style = editorTextStyle();
     const text = { ...style, numberWidth: Math.max(MINIMUM_LINE_NUMBER_DIGITS, String(lines.length).length) * charWidth(style.size) };
     const match = this.search.matches[this.search.index];
     const currentLine = match ? lineIndexOf(lines, match.start) : -1;
@@ -315,17 +314,17 @@ export default class FileViewer extends View {
       .child(Scrollbar.vertical("file-viewer-matches").viewport_from_layout().absolute().inset_0());
   }
 
-  fileBody(colors, cx) {
-    if (this.isHighlightingMatches()) return this.highlightedBody(colors, cx);
+  fileBody(colors) {
+    if (this.isHighlightingMatches()) return this.highlightedBody(colors);
     const font = settings();
     return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).size_full();
   }
 
-  body(colors, cx) {
+  body(colors) {
     if (this.code && this.mode === DIFF_MODE) return this.diffBody(colors);
     if (!this.code) return div().p(12).text_color(colors.dim).child(this.error ?? (this.request() ? "Loading file…" : "Cmd-click a file path to show it here"));
     return div().flex_1().min_h(0).relative()
-      .child(this.fileBody(colors, cx))
+      .child(this.fileBody(colors))
       .when(this.search.open, (element) => element.child(this.searchBar(colors)));
   }
 
@@ -335,6 +334,6 @@ export default class FileViewer extends View {
     const colors = theme();
     return this.withSearchActions(v_flex().id("file-viewer").key_context(VIEWER_CONTEXT).track_focus(this.handle)).size_full().min_h(0).overflow_hidden().bg(colors.background).text_color(colors.foreground).text_size(13)
       .child(this.header(colors))
-      .child(this.body(colors, cx));
+      .child(this.body(colors));
   }
 }
